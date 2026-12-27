@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { maintainHistory } from './statistics.mjs';
 const logs = path.join(path.dirname(fileURLToPath(import.meta.url)), 'logs');
 export function cleanOldLogs({ now = Date.now(), dryRun = false } = {}) {
+  if (!dryRun) {
+    try { maintainHistory(path.dirname(logs), now); }
+    catch (error) { console.error('统计补录失败', error.message); }
+  }
   if (!fs.existsSync(logs)) return [];
   if (fs.lstatSync(logs).isSymbolicLink() || fs.realpathSync(logs).toLowerCase() !== path.resolve(logs).toLowerCase()) throw new Error('日志目录路径异常，停止清理');
   const removed = [];

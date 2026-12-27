@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createDiagnostics } from "./diagnostics.mjs";
 import { gridTracker, GridNotReadyError } from "./grid-sync.mjs";
 import { cleanOldLogs } from "./log-retention.mjs";
+import { lookupOrder, matchesDetail } from './order-recovery.mjs';
 let diagnostics = null;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -142,15 +143,25 @@ function isAfterChinaNoon(now = new Date()) {
   return chinaHour >= 12;
 }
 
-function retryDelayMs(config, now = new Date(), error = null, failures = 0) {
+function isThrottled(error) {
+  return /点击速度过快|请求过快|操作过快|频繁|限流|(?:HTTP |业务码 )429\b/.test(error?.message || '');
+}
+
+async function checkSpeedMask(page) {
+  const mask = page.locator('.el-loading-mask:visible').filter({ hasText: /点击速度过快|请求过快|操作过快|频繁/ });
+  if (await mask.count()) throw new RetryableBookingError('网站提示点击速度过快，等待遮罩消失');
+}
+
+function retryDelayMs(config, now = new Date(), error = null, failures = 0, latency = 0, streak = 0) {
   if (!isAfterChinaNoon(now)) return config.retryIntervalMs;
-  if (/429|频繁|限流/.test(error?.message || '')) return 5000;
+  if (isThrottled(error)) return Math.min(20000, 5000 * 2 ** Math.min(streak, 2));
   if (error && isLoadingFailure(error)) return Math.min(3000, 500 * 2 ** Math.min(failures, 3));
-  return 300;
+  // 响应快时限制查询节奏，连续无名额时逐步放慢。
+  return Math.max(300, 1000 - latency, Math.min(3000, Math.floor(streak / 3) * 500));
 }
 
 function isLoadingFailure(error) {
-  return isRetryableBeforeSubmission(error) &&
+  return isRetryableBeforeSubmission(error) && !isThrottled(error) &&
     !/暂无可选场地|没有找到同时满足|等待下一轮更新日期列表|网站返回：/.test(error.message);
 }
 
@@ -537,7 +548,7 @@ async function ensureLoggedIn(page) {
   }
 }
 
-async function clickActivityType(page, activityType) {
+async function clickActivityType(page, activityType, datesOnly = false) {
   if (!activityType) return;
   const roleTab = page.getByRole("tab", { name: activityType, exact: true });
   const escapedType = activityType.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -554,8 +565,12 @@ async function clickActivityType(page, activityType) {
       `场馆数据未就绪，尚未找到“${activityType}”分类${unavailable ? "（页面显示暂不开放）" : ""}`
     );
   }
+  const tracker = gridTracker(page, (event, data) => diagnostics?.record(event, data));
+  const before = tracker.sequence;
+  await checkSpeedMask(page);
   await target.click();
-  await waitForGrid(page);
+  if (datesOnly) await tracker.waitDates(before);
+  else await waitForGrid(page);
 }
 
 async function clickDate(page, targetDate) {
@@ -576,6 +591,7 @@ async function clickDate(page, targetDate) {
     await assertBookingDate(page, targetDate);
     return;
   }
+  await checkSpeedMask(page);
   await dateTab.first().click();
   await tracker.idle();
   await waitForGrid(page);
@@ -727,6 +743,7 @@ async function attemptBooking(page, config) {
       await recoverAuthentication(page, config);
     }
   }
+  await checkSpeedMask(page);
   await dismissBookingNotice(page);
   await tracker.idle();
   if (!(await page.locator('.lists .el-tabs__item').count())) {
@@ -736,26 +753,28 @@ async function attemptBooking(page, config) {
   }
   const activeActivity = await page.locator('.el-tabs__item.is-active, [role="tab"][aria-selected="true"]')
     .allTextContents();
-  if (!activeActivity.some(text => text.trim() === config.activityType)) {
-    await clickActivityType(page, config.activityType);
-    // 项目切换会异步重置日期；必须等日期列表和默认网格均完成。
-    await tracker.idle();
-  }
   const target = page.locator(`[id="tab-${config.targetDate}"]`).first();
-  if (!(await target.count())) {
-    // 午间新日期尚未进入列表时，重新点击项目以更新列表，无需整页刷新。
-    await clickActivityType(page, config.activityType);
-    await tracker.idle();
-    // 日期列表请求已完成仍没有目标日期时，等待不存在的按钮不会产生新数据。
-    if (!(await target.count())) {
-      diagnostics?.record('date-not-released', { targetDate: config.targetDate });
-      throw new GridNotReadyError(`日期 ${config.targetDate} 尚未开放，等待下一轮更新日期列表`);
+  if (!activeActivity.some(text => text.trim() === config.activityType) || !(await target.count())) {
+    await clickActivityType(page, config.activityType, true);
+    // 网络返回后 Vue 仍需渲染日期标签。默认网格在后台加载，选场前再等它结束。
+    if (!(await target.isVisible())) {
+      try { await target.waitFor({ state: 'visible', timeout: 350 }); }
+      catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        diagnostics?.record('date-not-released', { targetDate: config.targetDate });
+        throw new GridNotReadyError(`日期 ${config.targetDate} 尚未开放，等待下一轮更新日期列表`);
+      }
     }
   }
   // 网站的 tab-click 即使点击当前日期也会重新查询，省去查询其他日期的往返。
-  const before = tracker.sequence;
+  let before = tracker.sequence;
   diagnostics?.record('date-refresh', { targetDate: config.targetDate, mode: 'target-date-click', afterRequestId: before });
   await clickDate(page, config.targetDate);
+  if (tracker.overwritten) {
+    diagnostics?.record('late-default-grid', {});
+    before = tracker.sequence;
+    await clickDate(page, config.targetDate);
+  }
   await assertAuthenticated(page);
   await tracker.ready(config, before);
   await assertBookingDate(page, config.targetDate);
@@ -801,13 +820,22 @@ function observeOrderSubmission(page) {
   };
   const onResponse = async response => {
     if (!requests.has(response.request())) return;
+    if (response.status() === 429) {
+      result = { outcome: 'submit-error', page, status: 429, message: '网站限流 HTTP 429' };
+      return;
+    }
     try {
       const body = await response.json();
       if (closed) return;
       const code = body?.code;
       const message = String(body?.msg ?? body?.message ?? '').slice(0, 500);
-      if (!response.ok() || (code != null && String(code) !== '0')) {
-        result = { outcome: 'submit-error', page, message: message || `下单接口返回 HTTP ${response.status()}，业务码 ${code}` };
+      if (result?.outcome === 'order-confirmed') return;
+      if (String(code) === '1002') {
+        result = { outcome: 'captcha', page };
+      } else if (String(code) === '301' || /已有个人预约订单|尚未支付的订单|已有未支付订单|请勿冲突预定/.test(message)) {
+        result = { outcome: 'order-conflict', page, message };
+      } else if (!response.ok() || (code != null && String(code) !== '0')) {
+        result = { outcome: 'submit-error', page, code, status: response.status(), message: message || `下单接口返回 HTTP ${response.status()}，业务码 ${code}` };
       } else if (String(code) === '0') {
         result = { outcome: 'order-confirmed', page };
       }
@@ -818,57 +846,87 @@ function observeOrderSubmission(page) {
   };
   page.on('request', onRequest);
   page.on('response', onResponse);
-  return { get result() { return result; }, close() {
+  return { get sent() { return requests.size > 0; }, get result() { return result; }, close() {
     closed = true;
     page.off('request', onRequest);
     page.off('response', onResponse);
   } };
 }
 
-async function waitForPaymentInterface(context, originalPage, timeoutMs, submission) {
-  const deadline = Date.now() + timeoutMs;
+async function waitForPaymentInterface(context, originalPage, timeoutMs, submission, target, previousPages = new Set()) {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
   let payActionClicked = false;
   let orderPage = originalPage;
-
+  let confirmedAt = 0;
+  let detailSeen = false;
   while (Date.now() < deadline) {
+    const api = submission?.result;
+    if (api && api.outcome !== 'order-confirmed') return api;
+    if (api?.outcome === 'order-confirmed') confirmedAt ||= Date.now();
     for (const candidate of context.pages()) {
-      if (candidate.isClosed()) continue;
-      const url = candidate.url();
+      if (candidate.isClosed() || previousPages.has(candidate)) continue;
       const body = await pageText(candidate);
-
-      if (hasCaptcha(body)) return { outcome: "captcha", page: candidate };
-
-      if (hasPaymentInterface(url, body)) {
+      if (hasCaptcha(body)) return { outcome: 'captcha', page: candidate };
+      if (hasPaymentInterface(candidate.url(), body)) {
         await candidate.bringToFront().catch(() => {});
-        return { outcome: "payment-ready", page: candidate };
+        return { outcome: 'payment-ready', page: candidate };
       }
-
-      if (submission?.result?.outcome === 'submit-error') return submission.result;
-
-      const paymentAction = await visiblePaymentAction(candidate);
-      if (paymentAction && !payActionClicked) {
-        payActionClicked = true;
-        orderPage = candidate;
-        log("订单已创建；正在进入支付界面（不会进行实际支付）……");
-        await paymentAction.click({ timeout: 10_000, noWaitAfter: true });
+      // 只在目标订单详情内操作。预约页残留的失败消息不代表本轮请求结果。
+      if (!target || !body.includes('订单详情') || !matchesDetail(body, target)) continue;
+      if (await candidate.locator('.el-tab-pane:visible .card:visible').count()) continue;
+      orderPage = candidate;
+      detailSeen = true;
+      if (payActionClicked) continue;
+      if (body.includes('需签退提醒')) {
+        const notice = candidate.locator('.el-dialog:visible, .el-message-box:visible, [role="dialog"]:visible')
+          .filter({ hasText: '需签退提醒' }).getByText('我知道了', { exact: true }).first();
+        if (await notice.isVisible()) await notice.click({ timeout: 1500 });
+      }
+      const action = await visiblePaymentAction(candidate);
+      if (action && Date.now() < deadline) {
+        log('已核对订单详情，正在打开支付界面……');
+        try {
+          await action.click({ timeout: Math.max(1, Math.min(2500, deadline - Date.now())), noWaitAfter: true });
+          payActionClicked = true;
+        } catch (error) {
+          diagnostics?.record('open-payment-error', { name: error.name });
+          if (error.name !== 'TimeoutError') return { outcome: 'payment-timeout', page: candidate, detailSeen };
+        }
         break;
       }
-
-
-      if (url.includes("/orderDetails/") || /(订单详情|待支付)/.test(body)) {
-        orderPage = candidate;
-      }
-
-      const knownError = ["您有尚未支付的订单", "预约失败", "场地已满", "场地预定人数已满", "已被预定", "场地信息已过期", "下单失败"].find((text) => body.includes(text));
-      if (knownError) return { outcome: "submit-error", page: candidate, message: knownError };
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (confirmedAt && !detailSeen && Date.now() - confirmedAt >= 10000) break;
+    if (submission && !submission.sent && !detailSeen && Date.now() - startedAt >= 5000) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
-
+  if (submission?.result && submission.result.outcome !== 'order-confirmed') return submission.result;
   return {
-    outcome: payActionClicked || submission?.result?.outcome === 'order-confirmed' ? "payment-timeout" : "submission-unknown",
-    page: orderPage
+    outcome: detailSeen || submission?.result?.outcome === 'order-confirmed' ? 'payment-timeout' : 'submission-unknown',
+    page: orderPage, detailSeen
   };
+}
+
+async function reconcileOrder(context, page, target, result, deadline, previousPages) {
+  const locked = result.outcome !== 'submission-unknown';
+  if (result.detailSeen || Date.now() >= deadline) return result;
+  try {
+    await dismissBookingNotice(page);
+    if (Date.now() >= deadline) return result;
+    const status = await lookupOrder(page, target, Math.min(9000, deadline - Date.now()));
+    diagnostics?.record('order-lookup', { status });
+    if (status === 'booked') return { outcome: 'booked', page };
+    if (status === 'pending') return { outcome: 'payment-timeout', page };
+    if (status === 'opened') {
+      result.outcome = 'payment-timeout';
+      const payment = await waitForPaymentInterface(context, page, deadline - Date.now(), null, target, previousPages);
+      return payment.outcome === 'submission-unknown' ? { outcome: 'payment-timeout', page } : payment;
+    }
+    if (status !== 'unmatched' && !locked) return { outcome: 'order-review', page };
+  } catch (error) {
+    diagnostics?.record('order-lookup-error', { name: error.name });
+  }
+  return result;
 }
 
 async function submitOrder(context, page, config, picks, scheduled = false) {
@@ -889,6 +947,10 @@ async function submitOrder(context, page, config, picks, scheduled = false) {
     }
   }
 
+  const target = {
+    venue: await page.evaluate(() => document.querySelector('.topDiv .texts h3')?.innerText.trim()),
+    activity: config.activityType, date: config.targetDate, slots: config.timeSlots || picks.map(p => p.slot)
+  };
   await page.getByRole("button", { name: /立即下单/ }).click();
   const dialog = page.locator(".el-dialog:visible").filter({ hasText: "本人已认真阅读" });
   await dialog.waitFor({ state: "visible", timeout: 10_000 });
@@ -899,7 +961,7 @@ async function submitOrder(context, page, config, picks, scheduled = false) {
   const submit = dialog.getByRole("button", { name: /提交订单/ });
   if (!(await submit.isEnabled())) throw new RetryableBookingError("“提交订单”按钮仍不可用，将重试。 ");
 
-  log("即将提交订单；未确认成功时将按配置继续刷新重试。 ");
+  log('即将提交订单，等待本轮下单结果。');
   await assertAuthenticated(page);
   enforceScheduledWindow(config, scheduled);
   await assertBookingDate(page, config.targetDate);
@@ -908,12 +970,35 @@ async function submitOrder(context, page, config, picks, scheduled = false) {
   await assertBookingDate(page, config.targetDate);
   if (!(await checkbox.isChecked())) throw new RetryableBookingError('提交前须知勾选状态发生变化，将重试。');
   diagnostics?.record("submit-click", { targetDate: config.targetDate, activity: config.activityType, picks, sinceReleaseMs: Date.now() - new Date(resolveReleaseAt(config)).getTime() });
+  const previousPages = new Set(context.pages().filter(candidate => candidate !== page));
+  enforceScheduledWindow(config, scheduled);
   const submission = observeOrderSubmission(page);
+  const deadline = Math.min(Date.now() + config.paymentTimeoutMs,
+    scheduled ? Date.parse(resolveReleaseAt(config)) + 180000 : Infinity);
   let result;
   try {
-    await submit.click({ timeout: 10_000, noWaitAfter: true });
-    const remainingMs = scheduled ? new Date(resolveReleaseAt(config)).getTime() + 3 * 60_000 - Date.now() : config.paymentTimeoutMs;
-    result = await waitForPaymentInterface(context, page, Math.max(0, Math.min(config.paymentTimeoutMs, remainingMs)), submission);
+    await submit.click({ timeout: Math.max(1, Math.min(10000, deadline - Date.now())), noWaitAfter: true });
+    const remaining = Math.max(0, deadline - Date.now());
+    const lookupBudget = Math.min(5000, Math.floor(remaining / 3));
+    result = await waitForPaymentInterface(context, page, remaining - lookupBudget, submission, target, previousPages);
+  } catch (error) {
+    if (!submission.sent) {
+      submission.close();
+      throw error;
+    }
+    diagnostics?.record('post-submit-interrupted', { name: error.name });
+    result = { outcome: 'submission-unknown', page };
+  }
+  try {
+    if (result.outcome === 'submission-unknown' && submission.result) result = { ...submission.result };
+    if (result.outcome === 'order-confirmed') result.outcome = 'payment-timeout';
+    if (['order-conflict','payment-timeout','submission-unknown'].includes(result.outcome)) {
+      result = await reconcileOrder(context, page, target, result, deadline, previousPages);
+    }
+    // 查个人订单期间，下单响应也可能到达。确认成功后不能退回选场循环。
+    if (result.outcome === 'submission-unknown' && submission.result) {
+      result = submission.result.outcome === 'order-confirmed' ? { outcome: 'payment-timeout', page } : submission.result;
+    }
   } finally {
     submission.close();
   }
@@ -921,7 +1006,7 @@ async function submitOrder(context, page, config, picks, scheduled = false) {
   await diagnostics?.snapshot(result.page || page, "after-submit", { captureImage: result.outcome === "payment-ready" || result.outcome === "captcha" });
 
   if (result.outcome === "payment-ready") {
-    log(`已到达支付界面并停止，未执行支付：${result.page.url()}`);
+    log('已到达支付界面并停止，未执行支付。');
     return result;
   }
   if (result.outcome === "captcha") {
@@ -929,12 +1014,16 @@ async function submitOrder(context, page, config, picks, scheduled = false) {
     return result;
   }
   if (result.outcome === "submit-error") {
+    if (result.status === 429 || String(result.code) === '429') throw new RetryableBookingError('网站限流 HTTP 429');
     throw new RetryableBookingError(`网站返回：${result.message}，将重新加载并重试提交。`);
   }
   if (result.outcome === "submission-unknown") {
     throw new RetryableBookingError("尚未确认支付入口，将重新加载并重试提交。 ");
   }
-  throw new RetryableBookingError("等待支付界面超时，将重新加载并重试。 ");
+  if (result.outcome === 'booked') log('个人订单显示目标场次已预订成功，停止提交。');
+  else if (result.outcome === 'payment-timeout') log('订单已创建，未确认进入收银台，请及时查看订单并支付。');
+  else log('网站提示已有订单或订单状态待核对，已停止重复提交，请查看个人订单。');
+  return result;
 }
 
 async function capture(page, label) {
@@ -968,13 +1057,20 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
   const config = { ...readConfig(), ...configOverrides };
   validateConfig(config);
   diagnostics.setTarget(config);
-  diagnostics.record('run-start', { scheduled, bookingUrl: config.bookingUrl, activity: config.activityType, targetDate: config.targetDate, timeSlots: config.timeSlots, dryRun: config.dryRun });
+  diagnostics.record('run-start', { scheduled, releaseAt: resolveReleaseAt(config) || null, bookingUrl: config.bookingUrl, activity: config.activityType, targetDate: config.targetDate, timeSlots: config.timeSlots, dryRun: config.dryRun });
   const skipReason = scheduled ? scheduledSkipReason(config) : null;
   if (skipReason) {
+    diagnostics.finish('run-skipped', {});
     log(`跳过：${skipReason}。未启动 Edge。`);
     return;
   }
-  let context = await launchEdge();
+  let context;
+  try {
+    context = await launchEdge();
+  } catch (error) {
+    diagnostics.finish('run-error', { message: error.message, stage: 'launch' });
+    throw error;
+  }
   diagnostics.attach(context);
   context.setDefaultNavigationTimeout(15_000);
   context.setDefaultTimeout(10_000);
@@ -983,6 +1079,7 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
   process.on("SIGINT", async () => {
     if (closing) return;
     closing = true;
+    diagnostics.finish('run-interrupted', {});
     await context.close().catch(() => {});
     process.exit(130);
   });
@@ -1013,32 +1110,21 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
     if (config.releaseAt === "auto") {
       log(`自动计算开抢时间：${new Date(releaseAt).toLocaleString("zh-CN", { hour12: false })}（目标日期前 7 天中午 12:00）`);
     }
-    if (scheduled && Date.now() < new Date(releaseAt).getTime() - 30_000) {
-      await waitUntilRelease(new Date(new Date(releaseAt).getTime() - 30_000).toISOString());
-      log('开抢前再次验证登录和预加载项目……');
-      try {
-        await openAuthenticatedBookingPage(page, config);
-        await clickActivityType(page, config.activityType);
-        await gridTracker(page).idle();
-        await saveAuthentication(context, page);
-      } catch (error) {
-        if (!isRetryableBeforeSubmission(error)) throw error;
-        log(`开抢前预检暂未完成：${error.message}`);
-      }
-    }
     await waitUntilRelease(releaseAt);
 
+    const oldPages = new Set(context.pages().filter(candidate => candidate !== page));
     let picks = null;
     let result = null;
     let consecutiveLoadingFailures = 0;
     let browserRestarts = 0;
+    let previousReason = '', repeatCount = 0;
     for (let attempt = 1; scheduled || attempt <= config.maxAttempts; attempt += 1) {
       try {
         enforceScheduledWindow(config, scheduled);
         diagnostics.record('attempt-start', { attempt });
         // 上一轮迟到的支付页已经出现时，直接结束，保留支付界面。
         for (const candidate of context.pages()) {
-          if (!candidate.isClosed() && hasPaymentInterface(candidate.url(), await pageText(candidate))) {
+          if (picks && !config.dryRun && !oldPages.has(candidate) && !candidate.isClosed() && hasPaymentInterface(candidate.url(), await pageText(candidate))) {
             result = { outcome: 'payment-ready', page: candidate };
             break;
           }
@@ -1049,6 +1135,10 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
         result = await submitOrder(context, page, config, picks, scheduled);
         break;
       } catch (error) {
+        if (isRetryableBeforeSubmission(error) && !page.isClosed()) {
+          try { await checkSpeedMask(page); }
+          catch (maskError) { if (isThrottled(maskError)) error = maskError; }
+        }
         diagnostics.record('attempt-error', { attempt, name: error.name, message: error.message, stack: error.stack });
         await diagnostics.snapshot(page, `attempt-${attempt}-error`, { captureImage: false });
         if (!isRetryableBeforeSubmission(error)) throw error;
@@ -1068,15 +1158,22 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
           page = await getPage(context);
           consecutiveLoadingFailures = 0;
         }
-        const delayMs = retryDelayMs(config, new Date(), error, consecutiveLoadingFailures);
+        const reason = isThrottled(error) ? 'throttle' : isLoadingFailure(error) ? 'loading' :
+          error.message.includes('日期列表') ? 'dates' : 'availability';
+        repeatCount = reason === previousReason ? repeatCount + 1 : 0;
+        previousReason = reason;
+        const latencyMs = gridTracker(page, (event, data) => diagnostics.record(event, data)).latencyMs;
+        const delayMs = retryDelayMs(config, new Date(), error, consecutiveLoadingFailures, latencyMs, repeatCount);
+        diagnostics.record('retry-delay', { reason, delayMs, latencyMs });
         log(`${error.message}。${scheduled || attempt < config.maxAttempts ? `${delayMs / 1000} 秒后更新场地数据重试。` : "已达到最大重试次数。"}`);
         if (scheduled || attempt < config.maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          const remaining = scheduled ? Date.parse(releaseAt) + 180000 - Date.now() : Infinity;
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(delayMs, remaining))));
         }
       }
     }
     if (!result) fail("在重试次数内未确认预约成功。 ");
-    diagnostics.record('run-result', { outcome: result.outcome });
+    diagnostics.finish('run-result', { outcome: result.outcome });
     process.stdout.write("\u0007\u0007\u0007");
     const screenshot = await capture(result.page || page, result.outcome);
     log(`页面截图：${screenshot}`);
@@ -1084,7 +1181,7 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
   } catch (error) {
     if (error instanceof ScheduledWindowClosedError) {
       log(`停止尝试：${error.message}。提交记录见本次日志。`);
-      diagnostics.record('run-cutoff', { message: error.message });
+      diagnostics.finish('run-cutoff', { message: error.message });
       await holdOpen(context, config.keepOpenMinutes);
       return;
     }
@@ -1092,7 +1189,7 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
     const screenshot = await capture(page, "error");
     console.error(`\n错误：${error.message}`);
     console.error(`页面截图：${screenshot}`);
-    diagnostics.record('run-error', { message: error.message, stack: error.stack });
+    diagnostics.finish('run-error', { message: error.message, stack: error.stack });
     console.error(`Edge 会保留 ${config.keepOpenMinutes} 分钟，便于你查看页面提示。`);
     await holdOpen(context, config.keepOpenMinutes);
     process.exitCode = 1;
@@ -1148,11 +1245,13 @@ function selfTest() {
   assert.equal(isRetryableBeforeSubmission(new Error("page.goto: net::ERR_ABORTED")), true);
   assert.equal(isLoadingFailure(new AuthenticationExpiredError("请重新登录")), false);
   assert.equal(retryDelayMs({ retryIntervalMs: 1500 }, new Date("2026-10-23T11:59:59+08:00")), 1500);
-  assert.equal(retryDelayMs({ retryIntervalMs: 1500 }, new Date("2026-10-23T12:00:00+08:00")), 300);
-  assert.equal(retryDelayMs({ retryIntervalMs: 1500 }, new Date("2026-10-23T12:04:59+08:00")), 300);
+  assert.equal(retryDelayMs({ retryIntervalMs: 1500 }, new Date("2026-10-23T12:00:00+08:00")), 1000);
+  assert.equal(retryDelayMs({ retryIntervalMs: 1500 }, new Date("2026-10-23T12:04:59+08:00")), 1000);
   const retryNow = new Date("2026-10-23T12:00:01+08:00");
-  assert.equal(retryDelayMs({}, retryNow, new RetryableBookingError("网站返回：已被预定"), 0), 300);
+  assert.equal(retryDelayMs({}, retryNow, new RetryableBookingError("网站返回：已被预定"), 0, 850), 300);
   assert.equal(retryDelayMs({}, retryNow, new RetryableBookingError("请求频繁"), 0), 5000);
+  assert.equal(retryDelayMs({}, retryNow, new RetryableBookingError("点击速度过快"), 0, 100, 4), 20000);
+  assert.equal(isLoadingFailure(new RetryableBookingError("点击速度过快")), false);
   assert.equal(retryDelayMs({}, retryNow, new GridNotReadyError("数据未就绪"), 1), 1000);
   assert.equal(retryDelayMs({}, retryNow, new GridNotReadyError("数据未就绪"), 3), 3000);
   const scheduledConfig = { targetDateMode: "auto", targetDate: "2026-10-29", releaseAt: "auto" };

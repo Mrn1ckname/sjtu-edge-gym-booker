@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { archiveRun, describe } from './statistics.mjs';
+
 export function createDiagnostics(file) {
   let sequence = 0;
   let target = null, attempt = 0, previousScreenshot = '', screenshotAt = 0;
@@ -12,6 +14,13 @@ export function createDiagnostics(file) {
   function record(event, details = {}) {
     if (event === 'attempt-start') attempt = details.attempt;
     fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), attempt, event, ...details }) + '\n');
+  }
+  function finish(event, details) {
+    record(event, details);
+    try {
+      const summary = archiveRun(file);
+      if (summary) console.log('本次诊断（从开抢起计时）\n' + describe(summary));
+    } catch (error) { console.error('统计写入失败', error.message); }
   }
   function attach(context) {
     const started = new WeakMap();
@@ -76,5 +85,5 @@ export function createDiagnostics(file) {
       record('snapshot', { phase, url: safeUrl(page.url()), ...state, text: clean(state.text), screenshot, captureImage });
     } catch (error) { record('snapshot-error', { phase, error: clean(error.message) }); }
   }
-  return { record, attach, snapshot, setTarget(config) { target = config; } };
+  return { record, finish, attach, snapshot, setTarget(config) { target = config; } };
 }

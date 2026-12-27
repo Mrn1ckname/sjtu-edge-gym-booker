@@ -3,9 +3,16 @@ export class GridNotReadyError extends Error {}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export function gridTracker(page, record = () => {}) {
   if (trackers.has(page)) return trackers.get(page);
-  let sequence = 0, generation = 0, changed = Date.now(), latest = null;
+  let sequence = 0, generation = 0, changed = Date.now();
+  let latest = null, lastDates = null, lastGrid = null, lastLatency = 0;
+  let throttled = false;
+  function checkThrottle() {
+    if (!throttled) return;
+    throttled = false;
+    throw new GridNotReadyError('场地查询受到网站限流');
+  }
   const pending = new Map(), entries = new WeakMap();
-  const reset = () => { generation++; pending.clear(); latest = null; changed = Date.now(); };
+  const reset = () => { generation++; pending.clear(); latest = lastDates = lastGrid = null; changed = Date.now(); };
   page.on('request', request => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) reset();
     const pathname = new URL(request.url()).pathname;
@@ -25,18 +32,25 @@ export function gridTracker(page, record = () => {}) {
   });
   page.on('response', response => {
     const entry = entries.get(response.request());
-    if (!entry) return;
+    if (!entry || entry.generation !== generation) return;
+    if (response.status() === 429) throttled = true;
     void (async () => {
       try {
         const body = await response.json();
         if (entry.generation !== generation) return;
+        if (String(body.code) === '429' || /点击速度过快|请求过快|频繁|限流/.test(body.msg || body.message || '')) throttled = true;
         entry.code = body.code; entry.httpStatus = response.status();
         entry.courts = Array.isArray(body.data) ? body.data.map(court => ({
           name: court.fieldName, slots: Array.isArray(court.priceList) ? court.priceList.map(slot => ({
             status: slot.status, count: slot.count
           })) : []
         })) : [];
-        if (entry.kind === 'grid' && (!latest || entry.id > latest.id)) latest = entry;
+        lastLatency = Date.now() - entry.started;
+        if (entry.kind === 'dates') lastDates = entry;
+        else {
+          lastGrid = entry;
+          if (!latest || entry.id > latest.id) latest = entry;
+        }
         record('grid-response', { id: entry.id, date: entry.date, fieldType: entry.fieldType,
           code: entry.code, httpStatus: entry.httpStatus, elapsedMs: Date.now() - entry.started, courts: entry.courts });
       } catch (error) {
@@ -46,9 +60,27 @@ export function gridTracker(page, record = () => {}) {
       }
     })();
   });
+  // 日期列表决定标签。当日网格只更新格子，可与目标日查询重叠。
+  async function waitDates(after, timeoutMs = 12000) {
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    while (Date.now() < deadline) {
+      checkThrottle();
+      if (lastDates?.id > after && ![...pending.values()].some(item => item.kind === 'dates')) {
+        if (lastDates.httpStatus !== 200 || String(lastDates.code) !== '0') {
+          throw new GridNotReadyError('日期列表查询失败，HTTP ' + lastDates.httpStatus);
+        }
+        return;
+      }
+      if (sequence === after && Date.now() - started > 500) return;
+      await sleep(50);
+    }
+    throw new GridNotReadyError('日期列表未返回，暂不切换日期');
+  }
   async function idle(timeoutMs = 12000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      checkThrottle();
       if (!pending.size && Date.now() - changed >= 150) return;
       await sleep(100);
     }
@@ -59,6 +91,7 @@ export function gridTracker(page, record = () => {}) {
     const deadline = Date.now() + timeoutMs;
     let previous = '', stableSince = Date.now();
     while (Date.now() < deadline) {
+      checkThrottle();
       const state = await page.evaluate(() => {
         const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
         return {
@@ -100,7 +133,12 @@ export function gridTracker(page, record = () => {}) {
     record('grid-not-ready', { targetDate: config.targetDate, latestDate: latest?.date, responseId: latest?.id, pending: pending.size });
     throw new GridNotReadyError('目标日期的接口数据与页面网格尚未一致，不判定为无名额');
   }
-  const tracker = { idle, ready, get sequence() { return sequence; } };
+  const tracker = {
+    idle, ready, waitDates,
+    get sequence() { return sequence; },
+    get latencyMs() { return lastLatency; },
+    get overwritten() { return latest && lastGrid && lastGrid.id < latest.id && lastGrid.date !== latest.date; }
+  };
   trackers.set(page, tracker);
   return tracker;
 }

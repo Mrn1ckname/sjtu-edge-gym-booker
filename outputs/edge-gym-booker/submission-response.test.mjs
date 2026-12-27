@@ -45,3 +45,21 @@ test('接口成功与没有订单证据的超时分别归类', async () => {
   assert.equal((await waitForPaymentInterface(context, page, 0, observer)).outcome, 'payment-timeout');
   observer.close();
 });
+
+test('HTTP 429 即使无 JSON 也应立即结束等待并按限流处理', async () => {
+  const page = fakePage(), observer = observeOrderSubmission(page), req = request();
+  page.emit('request', req);
+  page.emit('response', { request: () => req, status: () => 429 });
+  assert.equal(observer.result.status, 429);
+  assert.equal(observer.result.outcome, 'submit-error');
+  observer.close();
+});
+
+test('网站要求人工验证时停止提交，即使滑块尚未渲染', async () => {
+  const page = fakePage(), observer = observeOrderSubmission(page), req = request();
+  page.emit('request', req);
+  page.emit('response', response(req, 1002));
+  await tick();
+  assert.equal((await waitForPaymentInterface({ pages: () => [page] }, page, 500, observer)).outcome, 'captcha');
+  observer.close();
+});
