@@ -1,10 +1,18 @@
-# 上海交通大学场馆预约脚本
+# 上海交通大学场馆预约助手
 
-使用 Node.js、Playwright 和本机 Microsoft Edge 自动选场、提交订单，到支付界面停止。供同学学习浏览器自动化；不保证抢到场地，不绕过验证码，不自动付款。请遵守学校预约规则，避免创建不需要的订单。
+**[直接下载 Windows 免安装版（x64，约 36 MB）](https://github.com/Mrn1ckname/sjtu-edge-gym-booker/releases/latest/download/VenueAssistant-win-x64.zip)**　·　[查看版本说明](https://github.com/Mrn1ckname/sjtu-edge-gym-booker/releases/latest)
+
+按星期选择场馆、项目、时段和场地偏好，使用 Edge 定时预约七天后的场地。支持演练和真实下单，到支付页停止，由本人付款。请遵守学校预约规则，遇到验证码请自行完成。非学校官方软件，不保证预约成功。
 
 ## Windows 免安装版
 
-拿到 `VenueAssistant-win-x64.zip` 后选择「全部解压」，放到自己有写入权限、以后会保留的位置。双击里面的 **VenueAssistant.exe**，同目录的 outputs 文件夹也需保留。压缩包自带 Node.js 和浏览器自动化组件，电脑需有 Microsoft Edge。适用于 64 位 Windows，使用系统自带的 .NET Framework 4.8。
+适用于 Windows x64，需要 Microsoft Edge 和 .NET Framework 4.8。已包含 Node.js 和浏览器自动化组件，无需安装编程工具。
+
+1. 点击上方下载链接。若从 Release 页面下载，请在 **Assets** 下选择 **VenueAssistant-win-x64.zip**。标有 Source code 的文件只含源码。
+2. 右键压缩包，选择「全部解压」，放到自己的固定文件夹。打开解压后的文件夹，双击 **VenueAssistant.exe**。请保留旁边的 outputs 文件夹。
+3. 按下面的步骤设置即可。免安装版无需继续阅读后面的源码安装教程。
+
+### 首次使用
 
 1. 按星期打开需要的日期，选择场馆、项目、使用时段。优先场地可填 `10，9，8`，均无空位时会再考虑其他未排除的场地。更换项目后，请核对编号是否仍适用。
 2. 第一次先选「演练」并点「保存计划」，接着点「校内登录」。在弹出的 Edge 中完成登录，必要时点「检查登录」确认。
