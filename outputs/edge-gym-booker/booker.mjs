@@ -164,6 +164,7 @@ function fail(message) {
 
 function applyWeekdayBooking(config, now = new Date()) {
   const weekday = new Date(now.getTime() + 8 * 60 * 60 * 1000).getUTCDay();
+  if (weekday === 1 && config.mondayBooking) return { ...config, ...config.mondayBooking };
   if (weekday === 4 && config.thursdayBooking) return { ...config, ...config.thursdayBooking };
   // 仅周日应用羽毛球覆盖；周六使用学生中心健身房基础配置。
   return weekday === 0 && config.sundayBooking ? { ...config, ...config.sundayBooking } : config;
