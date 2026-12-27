@@ -1,0 +1,158 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="场馆预约助手" Width="1010" Height="748" MinWidth="600" MinHeight="450"
+        WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="14"
+        Background="#F1F5F9" Foreground="#152C45" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#233F5C"/>
+      <Setter Property="BorderBrush" Value="#D2DFE9"/>
+      <Setter Property="Padding" Value="15,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="Button">
+          <Border x:Name="box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+             BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="7">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#169B89"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#169B89"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".7"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="ComboBox">
+          <Grid>
+            <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border Background="Transparent" BorderThickness="1" BorderBrush="#DCE4EB" CornerRadius="5" x:Name="rect">
+                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0" Data="M0,0 L4,4 8,0" Stroke="#59758A" StrokeThickness="1.5"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="rect" Property="BorderBrush" Value="#148C81"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <TextBlock IsHitTestVisible="False" Text="{TemplateBinding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,0,25,0"/>
+            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+              <Border Background="White" BorderThickness="1" CornerRadius="5" BorderBrush="#C6D7E1" Padding="4"
+                      MinWidth="{TemplateBinding ActualWidth}" MaxHeight="320">
+                <ScrollViewer CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Padding" Value="10,6"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Padding" Value="7,2"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="BorderBrush" Value="#DCE4EB"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="TextBox">
+          <Border Background="White" x:Name="outer" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5">
+            <ScrollViewer x:Name="PART_ContentHost"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="outer" Property="BorderBrush" Value="#148C81"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Day" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="CheckBox">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+            <Border x:Name="track" CornerRadius="10" Background="#BAC7D3" Width="32" Height="19" Margin="0,0,9,0">
+              <Ellipse x:Name="dot" Width="13" Height="13" HorizontalAlignment="Left" Margin="3,0" Fill="White"/>
+            </Border>
+            <ContentPresenter VerticalAlignment="Center"/>
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="dot" Property="HorizontalAlignment" Value="Right"/>
+              <Setter TargetName="track" Property="Background" Value="#078578"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".76"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+    <StackPanel MinWidth="932" x:Name="Panel" Background="#F1F5F9">
+      <Border Background="#132D48" Padding="30,19">
+        <DockPanel>
+          <Border DockPanel.Dock="Right" Background="#234460" CornerRadius="7" Padding="14,10" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <Ellipse Width="8" Height="8" Fill="#A4BDC9" Margin="0,0,8,0" x:Name="Lamp"/>
+              <TextBlock x:Name="TaskInfo" Foreground="White" FontSize="13" Text="正在检查定时任务"/>
+            </StackPanel>
+          </Border>
+          <Border Background="#0D8D81" Width="46" Height="46" CornerRadius="11" Margin="0,0,15,0" DockPanel.Dock="Left">
+            <Path Stroke="White" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              HorizontalAlignment="Center" VerticalAlignment="Center" Data="M1,4 H25 V25 H1 Z M1,10 H25 M7,1 V7 M19,1 V7 M8,17 L12,21 19,14"/>
+          </Border>
+          <StackPanel>
+            <TextBlock Text="场馆预约助手" Foreground="White" FontWeight="Bold" FontSize="21"/>
+            <TextBlock Text="上海交通大学   /   个人预约工具" Foreground="#B5CADC" Margin="0,3,0,0" FontSize="12"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <StackPanel Margin="28,17,28,0">
+        <DockPanel>
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+            <Button x:Name="Login" Content="校内登录" Margin="0,0,8,0"/>
+            <Button x:Name="Check" Content="检查登录" Margin="0,0,8,0"/>
+            <Button x:Name="Stats" Content="预约记录"/>
+          </StackPanel>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="每周计划" FontSize="19" FontWeight="Bold"/>
+            <TextBlock Text="按北京时间 11:59:45 启动，12:00 预约七天后的场地，12:03 停止尝试。" Foreground="#546B81" FontSize="13" Margin="0,4,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <Border Background="White" CornerRadius="10" BorderBrush="#DEE7EF" BorderThickness="1" Margin="0,15,0,0">
+          <StackPanel x:Name="Table"/>
+        </Border>
+        <TextBlock Text="优先场地按从左到右的顺序尝试，例如 10，9，8。都满了就选其他可用场地。排除的场地不会选，留空表示不限。" Margin="2,10,0,14" Foreground="#536D83" FontSize="13"/>
+        <Border Background="#E3EDF4" CornerRadius="8" Padding="14,12">
+          <DockPanel>
+            <TextBlock Text="预约模式" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,22,0"/>
+            <RadioButton x:Name="Dry" Content="演练（只选场）" GroupName="Mode" VerticalContentAlignment="Center" VerticalAlignment="Center"/>
+            <RadioButton x:Name="Real" Content="真实下单（本人付款）" GroupName="Mode" VerticalContentAlignment="Center" VerticalAlignment="Center" Margin="18,0,0,0"/>
+            <TextBlock x:Name="AuthInfo" Text="登录待检查" HorizontalAlignment="Right" Foreground="#49647A" FontSize="13" VerticalAlignment="Center"/>
+          </DockPanel>
+        </Border>
+        <DockPanel Margin="0,15,0,14">
+          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+            <Button x:Name="Pause" Content="暂停定时" Margin="0,0,8,0"/>
+            <Button x:Name="Enable" Content="启用 / 更新定时" Margin="0,0,8,0"/>
+            <Button x:Name="Save" Background="#08796F" BorderBrush="#08796F" Foreground="White" FontWeight="Bold" Content="保存计划" Padding="23,9"/>
+          </StackPanel>
+          <TextBlock x:Name="Status" TextWrapping="Wrap" Width="473" HorizontalAlignment="Left" Foreground="#305675" VerticalAlignment="Center" FontSize="13"/>
+        </DockPanel>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

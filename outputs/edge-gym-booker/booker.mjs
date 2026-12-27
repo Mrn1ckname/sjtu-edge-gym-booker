@@ -8,6 +8,7 @@ import { createDiagnostics } from "./diagnostics.mjs";
 import { gridTracker, GridNotReadyError } from "./grid-sync.mjs";
 import { cleanOldLogs } from "./log-retention.mjs";
 import { lookupOrder, matchesDetail } from './order-recovery.mjs';
+import { applyWeekdayBooking, enabledDays, dayLabels } from './weekly.mjs';
 let diagnostics = null;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -114,7 +115,8 @@ async function assertAuthenticated(page) {
 }
 
 function scheduledSkipReason(config, now = new Date()) {
-  if (new Date(now.getTime() + 8 * 3600000).getUTCDay() === 3) return "周三不执行定时预约";
+  const day = new Date(now.getTime() + 8 * 3600000).getUTCDay();
+  if (!enabledDays(config).includes(day)) return dayLabels[day] + "不执行定时预约";
   if (config.targetDateMode !== "auto" || config.releaseAt !== "auto") {
     return "定时运行要求 targetDate 和 releaseAt 均为 auto";
   }
@@ -173,19 +175,11 @@ function fail(message) {
   throw new Error(message);
 }
 
-function applyWeekdayBooking(config, now = new Date()) {
-  const weekday = new Date(now.getTime() + 8 * 60 * 60 * 1000).getUTCDay();
-  if (weekday === 1 && config.mondayBooking) return { ...config, ...config.mondayBooking };
-  if (weekday === 4 && config.thursdayBooking) return { ...config, ...config.thursdayBooking };
-  // 仅周日应用羽毛球覆盖；周六使用学生中心健身房基础配置。
-  return weekday === 0 && config.sundayBooking ? { ...config, ...config.sundayBooking } : config;
-}
-
 function readConfig() {
   if (!fs.existsSync(CONFIG_PATH)) {
     fail(`找不到 config.json。请先复制 ${path.basename(EXAMPLE_CONFIG_PATH)} 为 config.json 并填写预约信息。`);
   }
-  const config = applyWeekdayBooking(JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")));
+  const config = applyWeekdayBooking(JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, "")));
   validateConfig(config);
   return {
     ...config,
@@ -194,7 +188,8 @@ function readConfig() {
   };
 }
 
-function validateConfig(config) {
+export function validateConfig(config) {
+  enabledDays(config);
   if (!/^https:\/\/sports\.sjtu\.edu\.cn\//.test(config.bookingUrl || "")) {
     fail("bookingUrl 必须是 sports.sjtu.edu.cn 的预约详情页。 ");
   }
@@ -638,12 +633,15 @@ async function readGrid(page) {
   return { seats, courtNames, courtCount: courtNames.length };
 }
 
-function courtOrder(courtNames, preferredCourts, excludedCourts = []) {
+export function courtOrder(courtNames, preferredCourts, excludedCourts = []) {
+  const matches = (name, needle) => /^场地\d+$/.test(needle)
+    ? new RegExp(needle + "(?![0-9])").test(name)
+    : name.includes(needle);
   const excluded = excludedCourts.map((value) => value.trim().toLowerCase()).filter(Boolean);
   const unused = new Set(
     courtNames
       .map((name, index) => ({ name: name.toLowerCase(), index }))
-      .filter(({ name }) => !excluded.some((needle) => name.includes(needle)))
+      .filter(({ name }) => !excluded.some((needle) => matches(name, needle)))
       .map(({ index }) => index)
   );
   const order = [];
@@ -651,7 +649,7 @@ function courtOrder(courtNames, preferredCourts, excludedCourts = []) {
     const needle = preferred.trim().toLowerCase();
     if (!needle) continue;
     for (let index = 0; index < courtNames.length; index += 1) {
-      if (unused.has(index) && courtNames[index].toLowerCase().includes(needle)) {
+      if (unused.has(index) && matches(courtNames[index].toLowerCase(), needle)) {
         order.push(index);
         unused.delete(index);
       }

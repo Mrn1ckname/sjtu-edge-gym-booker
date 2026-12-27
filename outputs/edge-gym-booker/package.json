@@ -8,7 +8,7 @@
     "auth": "node booker.mjs --check-auth",
     "check": "node booker.mjs --check-config",
     "show-time": "node booker.mjs --show-release",
-    "test": "node booker.mjs --self-test && node --test statistics.test.mjs submission-response.test.mjs",
+    "test": "node booker.mjs --self-test && node --test statistics.test.mjs submission-response.test.mjs desktop.test.mjs",
     "test:submission": "node --test submission-response.test.mjs",
     "test:submission-browser": "node submission-regression.mjs",
     "test:badminton": "node badminton-regression.mjs",

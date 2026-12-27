@@ -2,7 +2,21 @@
 
 使用 Node.js、Playwright 和本机 Microsoft Edge 自动选场、提交订单，到支付界面停止。供同学学习浏览器自动化；不保证抢到场地，不绕过验证码，不自动付款。请遵守学校预约规则，避免创建不需要的订单。
 
-## Windows 新手安装
+## Windows 免安装版
+
+拿到 `VenueAssistant-win-x64.zip` 后选择「全部解压」，放到自己有写入权限、以后会保留的位置。双击里面的 **VenueAssistant.exe**，同目录的 outputs 文件夹也需保留。压缩包自带 Node.js 和浏览器自动化组件，电脑需有 Microsoft Edge。适用于 64 位 Windows，使用系统自带的 .NET Framework 4.8。
+
+1. 按星期打开需要的日期，选择场馆、项目、使用时段。优先场地可填 `10，9，8`，均无空位时会再考虑其他未排除的场地。更换项目后，请核对编号是否仍适用。
+2. 第一次先选「演练」并点「保存计划」，接着点「校内登录」。在弹出的 Edge 中完成登录，必要时点「检查登录」确认。
+3. 点「启用 / 更新定时」，核对星期、项目、时间和模式。显示「定时已启用」后即可关闭助手。电脑仍需开机、联网、登录 Windows 并保持可运行。
+4. 确认演练结果后，选择「真实下单」并保存，下次运行会按保存的模式执行。付款由本人完成。可点「预约记录」查看 90 天统计。
+5. 改场馆、使用时段或场地偏好只需保存。改变启用的星期后，再点「启用 / 更新定时」。暂停定时只影响后续预约，原有日志清理会继续运行。
+
+**已有用户**可在原项目中构建并运行助手，沿用原有计划和登录。不同文件夹的登录和计划互相独立，启用其他目录的定时任务会替换同名任务。只分享原始压缩包，使用过的目录中有个人信息。详见[快速开始](desktop/Quickstart.txt)。
+
+## Windows 源码版
+
+GitHub 的 Code → Download ZIP 只含源码。需要预编译的程序时，请用上面的免安装包。已有 Node.js 的用户也可以按下面步骤运行原来的文字向导。
 
 1. 在仓库页面点绿色 **Code → Download ZIP**。右键下载好的压缩包，选 **全部解压**，放到以后会保留的文件夹。
 2. 打开解压后的文件夹，双击 **开始设置.cmd**（隐藏扩展名时显示为“开始设置”）。如果打开了 Node.js 下载页，选择 Windows 的 LTS 安装包，按默认选项安装，再双击一次。
@@ -141,11 +155,12 @@ powershell -ExecutionPolicy Bypass -File .\install-schedule.ps1
 | `timeSlots` | 例如 `["17:00-18:00"]`；填写网站上的完整时段 |
 | `preferredCourts` | 例如 `["场地10", "场地9"]`，按顺序尝试，均无名额时再选其他可用场地 |
 | `excludedCourts` | 不希望选择的场地名称关键词；默认 `[]` |
-| `sundayBooking` | 只在周日覆盖基础配置，可独立填写场馆、项目、优先场地和时段 |
+| `enabledDays` | 每周启用的日期，周日为 0，周一至周六为 1 至 6。省略时为除周三外的六天。修改后要更新 Windows 任务 |
+| `mondayBooking` 到 `sundayBooking` | 按星期覆盖基础配置，可独立填写场馆、项目、优先场地和时段 |
 | `thursdayBooking` | 可选，只在周四覆盖基础配置，例如 `{ "timeSlots": ["16:00-17:00"] }`；示例文件未启用 |
 | `keepOpenMinutes` | 完成或报错后保留预约浏览器的时间，默认60分钟 |
 
-周三跳过是程序和任务安装脚本的默认设置；周六使用基础健身房配置。周日覆盖按**脚本执行当天**判断；自动预约日期为执行日的七天后。手动测试若恰逢周日，也会应用周日覆盖，请同时检查该项。
+程序按**脚本执行当天**应用单日设置，自动预约日期为执行日的七天后。没有单日设置的字段沿用基础配置。桌面版支持选择一个整点时段，已有多时段在未修改时会保留。手动测试也会应用当天的单日设置。
 
 ## 更新已有安装
 
@@ -195,6 +210,16 @@ powershell -ExecutionPolicy Bypass -File .\install-schedule.ps1
 停止自动预约可在 Windows 任务计划程序中禁用 `SJTU-Gym-Booker-Recurring`；清理任务名为 `SJTU-Gym-Booker-LogCleanup`。
 
 ## 维护记录
+
+桌面界面由 `desktop/Assistant.cs` 和 `desktop/Plan.xaml` 构建。每周计划和配置读写见 `weekly.mjs`、`desktop.mjs`。离线测试与发布包范围见[桌面版任务记录](TASK-desktop.md)。
+
+开发者在 Windows 上完成源码版依赖安装后，从项目根目录运行以下命令。第一条构建助手，第二条可选，生成内含运行环境的压缩包并下载对应版本的 Node.js 许可证，第三条在工作目录新副本中做离线检查。分发时使用干净的依赖目录，只发送生成的压缩包。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1 -Package
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\verify.ps1
+```
 
 当前预约流程在 `outputs/edge-gym-booker/booker.mjs`，查场同步、订单核对和统计分别见 `grid-sync.mjs`、`order-recovery.mjs`、`statistics.mjs`。换机后需重新登录并安装 Windows 任务。最近一次优化的验证范围见 [任务记录](TASK-2026-12-27.md)。
 
