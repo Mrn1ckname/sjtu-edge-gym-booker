@@ -4,6 +4,8 @@
 
 按星期选择场馆、项目、时段和场地偏好，使用 Edge 定时预约七天后的场地。支持演练和真实下单，到支付页停止，由本人付款。请遵守学校预约规则，遇到验证码请自行完成。非学校官方软件，不保证预约成功。
 
+![场馆预约助手首次使用界面，按星期设置场馆、时段和优先场地，默认选中演练模式](desktop/preview.png)
+
 ## Windows 免安装版
 
 适用于 Windows x64，需要 Microsoft Edge 和 .NET Framework 4.8。已包含 Node.js 和浏览器自动化组件，无需安装编程工具。
@@ -23,6 +25,9 @@
 **已有用户**可在原项目中构建并运行助手，沿用原有计划和登录。不同文件夹的登录和计划互相独立，启用其他目录的定时任务会替换同名任务。只分享原始压缩包，使用过的目录中有个人信息。详见[快速开始](desktop/Quickstart.txt)。
 
 ## Windows 源码版
+
+<details>
+<summary>点击展开源码安装、进阶配置和开发说明</summary>
 
 GitHub 的 Code → Download ZIP 只含源码。需要预编译的程序时，请用上面的免安装包。已有 Node.js 的用户也可以按下面步骤运行原来的文字向导。
 
@@ -230,6 +235,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\verify.ps1
 ```
 
 当前预约流程在 `outputs/edge-gym-booker/booker.mjs`，查场同步、订单核对和统计分别见 `grid-sync.mjs`、`order-recovery.mjs`、`statistics.mjs`。换机后需重新登录并安装 Windows 任务。最近一次优化的验证范围见 [任务记录](TASK-2026-12-27.md)。
+
+</details>
 
 ## 许可
 
