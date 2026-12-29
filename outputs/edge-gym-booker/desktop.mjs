@@ -10,7 +10,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const student = 'd784ad7c-cb24-4282-afd6-a67aec68c675';
 const air = '3b10ff47-7e83-4c21-816c-5edc257168c1';
 const fok = '9096787a-bc53-430a-9405-57dc46bc9e83';
-const presets = [
+export const presets = [
   [student, '学生中心', '健身房'], [air, '气膜体育中心', '羽毛球'],
   [fok, '霍英东体育中心', '羽毛球'], [student, '学生中心', '台球'],
   [student, '学生中心', '钢琴'], [student, '学生中心', '排练厅'],
@@ -46,7 +46,10 @@ function expand(text) {
 function checkWeek(config) {
   for (let i = 0; i < 7; i++) {
     const c = forDay(config, i);
+    if (!enabledDays(config).includes(i)) continue;
     try {
+      if (!c.activityType?.trim()) throw Error("请选择场馆与项目。");
+      if (!c.timeSlots?.length) throw Error("请选择使用时段。");
       validateConfig(c);
       if (c.dryRun !== config.dryRun || c.releaseAt !== 'auto' || c.targetDate !== 'auto') {
         throw Error('单日设置与全局模式或自动日期冲突，请先检查原配置。');
@@ -97,6 +100,7 @@ export function savePlan(input, dir = root) {
       }
     }
   }
+  if (!config.enabledDays.length) throw Error("请至少启用一天。");
   checkWeek(config);
   const temp = file + '.' + randomUUID() + '.tmp';
   try {

@@ -104,12 +104,13 @@ public class Assistant {
         var toggle = new CheckBox { Content = row.name, IsChecked = row.enabled, Style = (Style)win.FindResource("Day") };
         var venue = new ComboBox();
         foreach (var label in plan.choices) venue.Items.Add(label);
-        if (row.preset < 0) venue.Items.Add("原场馆 · " + row.custom);
+        if (row.preset < 0) venue.Items.Add(String.IsNullOrEmpty(row.custom) ? "请选择场馆与项目" : "原场馆 · " + row.custom);
         venue.SelectedIndex = row.preset < 0 ? plan.choices.Length : row.preset;
         var slot = new ComboBox();
         for (int i = 7; i < 22; i++) slot.Items.Add(Slot(i));
-        if (!slot.Items.Contains(row.slot)) slot.Items.Add(row.slot);
-        slot.SelectedItem = row.slot;
+        string displaySlot = String.IsNullOrEmpty(row.slot) ? "请选择时段" : row.slot;
+        if (!slot.Items.Contains(displaySlot)) slot.Items.Add(displaySlot);
+        slot.SelectedItem = displaySlot;
         var first = new TextBox {Text = row.preferred, MaxLength=512};
         var skip = new TextBox {Text = row.excluded, MaxLength=512};
         var fields = new Control[]{toggle,venue,slot,first,skip};
@@ -129,7 +130,7 @@ public class Assistant {
         skip.TextChanged += delegate { Mark(); };
         readers.Add(() => new Row { name=row.name, day=row.day, enabled=toggle.IsChecked==true,
             preset=venue.SelectedIndex==plan.choices.Length ? -1 : venue.SelectedIndex,
-            slot=(string)slot.SelectedItem, preferred=first.Text, excluded=skip.Text });
+            slot=slot.SelectedIndex==15 ? row.slot : (string)slot.SelectedItem, preferred=first.Text, excluded=skip.Text });
     }
     void Render(Plan value) {
         updating = true;
@@ -205,6 +206,7 @@ public class Assistant {
     }
     async Task Save() {
         var p = ReadForm();
+        if (p.rows.Any(r=>r.enabled && (String.IsNullOrEmpty(r.slot) || (r.preset<0 && String.IsNullOrEmpty(plan.rows.First(old=>old.day==r.day).custom))))) { Tell("请为每个开启的星期选择场馆和时段。"); return; }
         if (Days(p)==0) { Tell("请至少选一天。如果想停止自动预约，请点「暂停定时」。"); return; }
         if (!p.dryRun && !Confirm("保存以下真实预约计划？已启用的任务下次运行时会按新配置下单，付款由你完成。\n\n"+Summary(p))) return;
         var data = await Task.Run(()=>Node("desktop.mjs save",json.Serialize(p)));

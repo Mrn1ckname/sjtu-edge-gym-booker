@@ -135,7 +135,7 @@
         <Border Background="White" CornerRadius="10" BorderBrush="#DEE7EF" BorderThickness="1" Margin="0,15,0,0">
           <StackPanel x:Name="Table"/>
         </Border>
-        <TextBlock Text="优先场地按从左到右的顺序尝试，例如 10，9，8。都满了就选其他可用场地。排除的场地不会选，留空表示不限。" Margin="2,10,0,14" Foreground="#536D83" FontSize="13"/>
+        <TextBlock Text="优先场地按从左到右的顺序尝试，例如 2，4，3。都满了就选其他可用场地。排除的场地不会选，留空表示不限。" Margin="2,10,0,14" Foreground="#536D83" FontSize="13"/>
         <Border Background="#E3EDF4" CornerRadius="8" Padding="14,12">
           <DockPanel>
             <TextBlock Text="预约模式" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,22,0"/>

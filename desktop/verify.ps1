@@ -24,7 +24,7 @@ Push-Location -LiteralPath $app
 try {
     & .\node.exe booker.mjs --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Self test failed' }
-    & .\node.exe -e 'const cp=require(''node:child_process''); const run=(op,input)=>cp.execFileSync(process.execPath,[''desktop.mjs'',op],{input,encoding:''utf8''});const p=JSON.parse(run(''load'')); if(!p.fresh||!p.dryRun)throw Error(); p.rows.forEach(r=>r.enabled=r.day===3);p.rows[2].preferred=''10,9''; const saved=JSON.parse(run(''save'', JSON.stringify(p)));if(saved.fresh||!saved.dryRun||saved.rows[2].preferred!==''10\uFF0C9'')throw Error();'
+    & .\node.exe -e 'const cp=require(''node:child_process''); const run=(op,input)=>cp.execFileSync(process.execPath,[''desktop.mjs'',op],{input,encoding:''utf8''});const p=JSON.parse(run(''load'')); if(!p.fresh||!p.dryRun)throw Error(); p.rows.forEach(r=>r.enabled=r.day===3);p.rows[2].preset=3;p.rows[2].slot=''13:00-14:00'';p.rows[2].preferred=''10,9''; const saved=JSON.parse(run(''save'', JSON.stringify(p)));if(saved.fresh||!saved.dryRun||saved.rows[2].preferred!==''10\uFF0C9'')throw Error();'
     if ($LASTEXITCODE -ne 0) { throw 'Save failed' }
     $preview = & .\install-schedule.ps1 -Preview | ConvertFrom-Json
     if ($preview.Days -ne 'Wednesday' -or $preview.Node -ne (Join-Path $app 'node.exe')) { throw 'Scheduler preview mismatch' }

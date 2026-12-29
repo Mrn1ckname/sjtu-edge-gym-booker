@@ -141,10 +141,11 @@ class Assistant:
             grid.attach(day, 0, i, 1, 1)
             presets = self.saved['choices'][:]
             if row['preset'] == -1:
-                presets.append('自定义 · ' + row['custom'])
+                presets.append('自定义 · ' + row['custom'] if row['custom'] else '请选择场馆与项目')
             venue = choice(presets, row['preset'] % len(presets))
-            options = slots if row['slot'] in slots else slots + [row['slot']]
-            time = choice(options, options.index(row['slot']))
+            selected = row['slot'] or '请选择时段'
+            options = slots if selected in slots else slots + [selected]
+            time = choice(options, options.index(selected))
             entries = []
             for key in ('preferred', 'excluded'):
                 entry = Gtk.Entry(text=row[key], width_chars=20 if key == 'preferred' else 10)
@@ -161,7 +162,7 @@ class Assistant:
         self.dry.connect('toggled', self.changed)
         pack(card, Gtk.Separator())
         bottom = box(card)
-        pack(bottom, label('场地可留空。多个编号用逗号分隔，例如 10,9,8。更换项目后请核对场地编号。', 'muted'), True)
+        pack(bottom, label('场地可留空。多个编号用逗号分隔，例如 2,4,3。更换项目后请核对场地编号。', 'muted'), True)
         button(bottom, '保存计划', self.save, True)
         controls = box(self.body, 12, vertical=True, card=True)
         auth = box(controls)
@@ -189,7 +190,7 @@ class Assistant:
         for item, (on, venue, time, first, skip) in zip(value['rows'], self.rows):
             index = venue.get_active()
             item.update(enabled=on.get_active(), preset=index if index < len(value['choices']) else -1,
-                        slot=time.get_active_text(), preferred=first.get_text(), excluded=skip.get_text())
+                        slot='' if time.get_active_text() == '请选择时段' else time.get_active_text(), preferred=first.get_text(), excluded=skip.get_text())
         return value
 
     def changed(self, *_):

@@ -8,7 +8,7 @@ let documents = 0, targetRequests = 0, full = false;
 const events = [];
 let slowDefault = false, defaultPending = false, overlap = false;
 const config = { bookingUrl: 'https://sports.sjtu.edu.cn/pc/', activityType: '羽毛球', targetDate: '2026-11-04',
-  timeSlots: ['17:00-18:00'], sameCourt: true, preferredCourts: ['场地10','场地9','场地8','场地7','场地6','场地5'], excludedCourts: [] };
+  timeSlots: ['17:00-18:00'], sameCourt: true, preferredCourts: ['场地10','场地9'], excludedCourts: [] };
 const html = `<div>我的订单</div><div class=lists>
 <div class="el-tabs__item is-active" role=tab aria-selected=true id=tab-gym>羽毛球</div>
 <div class="el-tabs__item is-active" role=tab aria-selected=true id=tab-2026-10-28 onclick="selectDate('2026-10-28')">10月28日</div>

@@ -8,7 +8,7 @@ import { createDiagnostics } from "./diagnostics.mjs";
 import { gridTracker, GridNotReadyError } from "./grid-sync.mjs";
 import { cleanOldLogs } from "./log-retention.mjs";
 import { lookupOrder, matchesDetail } from './order-recovery.mjs';
-import { applyWeekdayBooking, enabledDays, dayLabels } from './weekly.mjs';
+import { forDay, applyWeekdayBooking, enabledDays, dayLabels } from './weekly.mjs';
 let diagnostics = null;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -177,11 +177,21 @@ function fail(message) {
   throw new Error(message);
 }
 
-function readConfig() {
+function readEnabledDay(raw, day) {
+  const c = forDay(raw, day);
+  validateConfig(c);
+  return { ...c, targetDateMode:c.targetDate, targetDate:resolveTargetDate(c.targetDate) };
+}
+
+function readConfig({ allowFallback = false } = {}) {
   if (!fs.existsSync(CONFIG_PATH)) {
     fail(`找不到 config.json。请先复制 ${path.basename(EXAMPLE_CONFIG_PATH)} 为 config.json 并填写预约信息。`);
   }
-  const config = applyWeekdayBooking(JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, "")));
+  const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8").replace(/^\uFEFF/, ""));
+  const days = enabledDays(raw);
+  if (!days.length) fail("请先在助手中选择预约星期、场馆和时段并保存。");
+  const config = applyWeekdayBooking(raw);
+  if (allowFallback && !config.bookingUrl) return readEnabledDay(raw, days[0]);
   validateConfig(config);
   return {
     ...config,
@@ -192,6 +202,7 @@ function readConfig() {
 
 export function validateConfig(config) {
   enabledDays(config);
+  if (!config.activityType?.trim()) fail("请选择场馆与项目。");
   if (!/^https:\/\/sports\.sjtu\.edu\.cn\//.test(config.bookingUrl || "")) {
     fail("bookingUrl 必须是 sports.sjtu.edu.cn 的预约详情页。 ");
   }
@@ -471,8 +482,7 @@ async function getPage(context) {
 }
 
 async function loginMode() {
-  const example = JSON.parse(fs.readFileSync(EXAMPLE_CONFIG_PATH, "utf8"));
-  const config = fs.existsSync(CONFIG_PATH) ? readConfig() : example;
+  const config = readConfig({allowFallback:true});
   const context = await launchEdge({ restoreAuth: false });
   const page = await getPage(context);
   try {
@@ -1058,6 +1068,11 @@ async function holdOpen(context, minutes) {
 }
 
 async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
+  if (scheduled && fs.existsSync(CONFIG_PATH)) {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH,'utf8').replace(/^\uFEFF/,''));
+    const day = new Date(Date.now()+8*3600000).getUTCDay();
+    if (!enabledDays(raw).includes(day)) return log('当天未启用预约，已跳过。');
+  }
   const removedLogs = cleanOldLogs();
   fs.mkdirSync(LOG_DIR, { recursive: true });
   const runLog = path.join(LOG_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}-run.log`);
@@ -1213,7 +1228,7 @@ async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {
 }
 
 async function checkAuthenticationMode() {
-  const config = readConfig();
+  const config = readConfig({allowFallback:true});
   const context = await launchEdge();
   context.setDefaultNavigationTimeout(15_000);
   const page = await getPage(context);
@@ -1232,7 +1247,7 @@ async function checkAuthenticationMode() {
 }
 
 async function inspectOrdersMode() {
-  const config = readConfig();
+  const config = readConfig({allowFallback:true});
   const context = await launchEdge();
   const page = await getPage(context);
   try {
@@ -1270,7 +1285,7 @@ function selfTest() {
   assert.equal(isLoadingFailure(new RetryableBookingError("点击速度过快")), false);
   assert.equal(retryDelayMs({}, retryNow, new GridNotReadyError("数据未就绪"), 1), 1000);
   assert.equal(retryDelayMs({}, retryNow, new GridNotReadyError("数据未就绪"), 3), 3000);
-  const scheduledConfig = { targetDateMode: "auto", targetDate: "2026-10-29", releaseAt: "auto" };
+  const scheduledConfig = { enabledDays:[0,4], targetDateMode: "auto", targetDate: "2026-10-29", releaseAt: "auto" };
   assert.equal(scheduledSkipReason(scheduledConfig, new Date("2026-10-22T11:59:45+08:00")), null);
   assert.equal(scheduledSkipReason(scheduledConfig, new Date("2026-10-22T12:00:00+08:00")), null);
   assert.equal(scheduledSkipReason(scheduledConfig, new Date("2026-10-22T12:02:59+08:00")), null);
@@ -1279,11 +1294,11 @@ function selfTest() {
   assert.match(scheduledSkipReason(scheduledConfig, new Date("2026-10-22T11:59:44+08:00")), /尚未/);
   assert.match(scheduledSkipReason({ ...scheduledConfig, targetDate: "2026-10-28" }, new Date("2026-10-21T12:00:00+08:00")), /周三/);
   assert.equal(scheduledSkipReason({ ...scheduledConfig, targetDate: "2026-11-01" }, new Date("2026-10-25T12:00:00+08:00")), null);
-  const weeklyConfig = { activityType: "健身房", sundayBooking: { activityType: "羽毛球" } };
-  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-10-25T11:59:45+08:00")).activityType, "羽毛球");
-  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-11-07T11:59:45+08:00")).activityType, "健身房");
-  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-11-06T11:59:45+08:00")).activityType, "健身房");
-  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-10-26T11:59:45+08:00")).activityType, "健身房");
+  const weeklyConfig = { activityType: "A", sundayBooking: { activityType: "B" } };
+  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-10-25T11:59:45+08:00")).activityType, "B");
+  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-11-07T11:59:45+08:00")).activityType, "A");
+  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-11-06T11:59:45+08:00")).activityType, "A");
+  assert.equal(applyWeekdayBooking(weeklyConfig, new Date("2026-10-26T11:59:45+08:00")).activityType, "A");
   assert.equal(isRetryableBeforeSubmission(Object.assign(new Error("loading"), { name: "TimeoutError" })), true);
   assert.equal(isRetryableBeforeSubmission(new RetryableBookingError("场馆数据未就绪")), true);
   assert.equal(isRetryableBeforeSubmission(new Error("登录已失效")), false);
@@ -1324,10 +1339,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (args.has("--check-auth")) {
     await checkAuthenticationMode();
   } else if (args.has("--check-config")) {
-    const config = readConfig();
+    const config = readConfig({allowFallback:true});
     console.log("配置检查通过：", JSON.stringify(config, null, 2));
   } else if (args.has("--show-release")) {
-    const config = readConfig();
+    const config = readConfig({allowFallback:true});
     const releaseAt = resolveReleaseAt(config);
     console.log(`目标日期：${config.targetDate}`);
     console.log(`开抢时间：${releaseAt ? new Date(releaseAt).toLocaleString("zh-CN", { hour12: false }) : "立即开始"}`);

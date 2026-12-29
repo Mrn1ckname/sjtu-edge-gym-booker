@@ -18,7 +18,7 @@ $nodePath = Join-Path $root 'node.exe'
 if (-not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
     $nodePath = (Get-Command node.exe -ErrorAction Stop).Source
 }
-$days = @(0,1,2,4,5,6)
+$days = @()
 if ($config.PSObject.Properties.Name -contains 'enabledDays') {
     $days = @($config.enabledDays)
 }

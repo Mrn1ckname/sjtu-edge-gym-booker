@@ -19,7 +19,7 @@ function project(t, overrides) {
   const example = fs.readFileSync(path.join(base,'config.example.json'),'utf8');
   const file = path.join(dir,'config.json');
   fs.writeFileSync(path.join(dir,'config.example.json'), example);
-  if (overrides) fs.writeFileSync(file, JSON.stringify({...JSON.parse(example), ...overrides}));
+  if (overrides) fs.writeFileSync(file, JSON.stringify({...JSON.parse(example), enabledDays:[1,2], bookingUrl:'https://sports.sjtu.edu.cn/test',activityType:'测试',timeSlots:['12:00-13:00'], ...overrides}));
   return { dir, file, read: () => JSON.parse(fs.readFileSync(file,'utf8')) };
 }
 test('免安装版首次打开为演练，不写文件，保存后才创建配置', t => {
@@ -27,24 +27,30 @@ test('免安装版首次打开为演练，不写文件，保存后才创建配�
   const p = loadPlan(dir);
   assert.equal(p.dryRun, true);
   assert.equal(fs.existsSync(file),false);
-  assert.deepEqual(p.rows.filter(d=>d.enabled).map(d=>d.day),[1,2,4,5,6,0]);
-  assert.equal(p.rows[6].preset,1);
+  assert.ok(p.rows.every(r=>!r.enabled && r.preset===-1 && !r.slot && !r.preferred && !r.excluded && !r.custom));
+  assert.throws(()=>savePlan(p,dir));
+  p.rows[0].enabled=true;
+  assert.throws(()=>savePlan(p,dir));
+  p.rows[0].preset=3;
+  assert.throws(()=>savePlan(p,dir));
+  p.rows[0].slot='13:00-14:00';
   const saved = savePlan(p,dir);
   assert.equal(saved.fresh,false);
   assert.equal(read().dryRun,true);
-  assert.deepEqual(saved.rows,p.rows);
+  assert.equal(saved.rows[0].slot,p.rows[0].slot);
+  assert.equal(saved.rows[0].preset,3);
 });
 test('保留原周一、周四、自定义地址、多时段与进阶选项，防止两窗口覆盖',t=>{
   const {dir,file,read}=project(t,{
-    mondayBooking:{timeSlots:['18:00-19:00']}, thursdayBooking:{timeSlots:['16:00-17:00']},
+    mondayBooking:{timeSlots:['09:00-10:00']}, thursdayBooking:{timeSlots:['11:00-12:00']},
     sundayBooking:{bookingUrl:'https://sports.sjtu.edu.cn/special', activityType:'测试', timeSlots:['07:00-08:00','08:00-09:00']},
     sameCourt:false, flag:100
   });
   const old=read();
   const p=loadPlan(dir);
   assert.equal(p.rows[6].preset,-1);
-  assert.equal(p.rows[0].slot,'18:00-19:00');
-  assert.equal(p.rows[3].slot,'16:00-17:00');
+  assert.equal(p.rows[0].slot,'09:00-10:00');
+  assert.equal(p.rows[3].slot,'11:00-12:00');
   p.rows[1].slot='19:00-20:00';
   savePlan(p,dir);
   const c = read();
@@ -56,10 +62,14 @@ test('保留原周一、周四、自定义地址、多时段与进阶选项，�
 test('周六切换羽毛球和场地偏好，启用周三，关闭周日，开抢时间仍保持北京时间',t=>{
   const {dir,read} = project(t);
   const p=loadPlan(dir);
+  p.rows[5].enabled=true;
+  p.rows[5].slot='13:00-14:00';
   p.rows[5].preset=2;
   p.rows[5].preferred='10，9、8, 10';
   p.rows[5].excluded='1,2';
   p.rows[2].enabled=true;
+  p.rows[2].slot='12:00-13:00';
+  p.rows[2].preset=0;
   p.rows[6].enabled=false;
   savePlan(p,dir);
   const c=read();
@@ -68,7 +78,7 @@ test('周六切换羽毛球和场地偏好，启用周三，关闭周日，开�
   assert.match(sat.bookingUrl,/9096787a/);
   assert.deepEqual(sat.preferredCourts,['场地10','场地9','场地8']);
   assert.deepEqual(sat.excludedCourts,['场地1','场地2']);
-  assert.equal(forDay(c,1).activityType,'健身房');
+  assert.equal(forDay(c,1).activityType,'');
   const at = (now,targetDate) => scheduledSkipReason({...c,targetDateMode:'auto',targetDate},new Date(now));
   assert.equal(at('2026-11-04T04:00:00Z','2026-11-11'),null);
   assert.match(at('2026-11-08T04:00:00Z','2026-11-15'),/周日/);
@@ -79,7 +89,7 @@ test('错误配置均不写入原计划',t=>{
   const {dir,read}=project(t,{dryRun:true});
   const before=read();
   for (const change of [p=>p.rows.forEach(r=>r.enabled=false), p=>p.rows[0].slot='08:30-09:30',
-    p=>p.rows[2].preset=99, p=>p.rows[6].excluded='9', p=>p.rows[1].preferred='1 2',
+    p=>p.rows[2].preset=99, p=>{p.rows[6].preferred='3';p.rows[6].excluded='3'}, p=>p.rows[1].preferred='1 2',
     p=>p.rows[6].day=6, p=>p.dryRun='false']) {
     const p=loadPlan(dir);
     change(p);

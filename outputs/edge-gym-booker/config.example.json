@@ -1,23 +1,16 @@
 {
-  "bookingUrl": "https://sports.sjtu.edu.cn/pc/#/apointmentDetails/1/d784ad7c-cb24-4282-afd6-a67aec68c675/%25E5%2585%25A8%25E9%2583%25A8/0",
-  "activityType": "健身房",
-  "sundayBooking": {
-    "bookingUrl": "https://sports.sjtu.edu.cn/pc/#/apointmentDetails/1/3b10ff47-7e83-4c21-816c-5edc257168c1/%25E5%2585%25A8%25E9%2583%25A8/0",
-    "activityType": "羽毛球",
-    "preferredCourts": ["场地10", "场地9", "场地8", "场地7", "场地6", "场地5"],
-    "excludedCourts": []
-  },
+  "bookingUrl": "",
+  "activityType": "",
   "targetDate": "auto",
-  "timeSlots": [
-    "17:00-18:00"
-  ],
+  "timeSlots": [],
   "preferredCourts": [],
   "excludedCourts": [],
   "sameCourt": true,
   "releaseAt": "auto",
   "retryIntervalMs": 1500,
   "maxAttempts": 120,
-  "dryRun": false,
+  "dryRun": true,
   "paymentTimeoutMs": 90000,
-  "keepOpenMinutes": 60
+  "keepOpenMinutes": 60,
+  "enabledDays": []
 }
