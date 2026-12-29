@@ -17,7 +17,9 @@ const EXAMPLE_CONFIG_PATH = path.join(ROOT, "config.example.json");
 const PROFILE_PATH = path.join(ROOT, ".edge-profile");
 const AUTH_STATE_PATH = path.join(ROOT, ".auth-state.json");
 const LOG_DIR = path.join(ROOT, "logs");
-const EDGE_PATHS = [
+const EDGE_PATHS = process.platform === "linux" ? [
+  "/usr/bin/microsoft-edge-stable", "/usr/bin/microsoft-edge", "/opt/microsoft/msedge/msedge"
+] : [
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
   "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
 ];
@@ -64,7 +66,7 @@ function installAuthenticationGuard(context) {
     const recordFailure = (code) => {
       if (responseGeneration !== generation || failure) return;
       failure = new AuthenticationExpiredError(
-        `登录已失效：${apiPath} 返回${code}。已停止本次预约，不会自动重试或提交订单；请先运行 npm run login 重新登录。`
+        `登录已失效：${apiPath} 返回${code}。已停止本次预约，不会自动重试或提交订单；请使用「校内登录」重新登录。`
       );
     };
     if (response.status() === 401) recordFailure(" HTTP 401");
@@ -269,6 +271,7 @@ function edgeExecutable() {
 async function launchEdge({ restoreAuth = true } = {}) {
   const context = await chromium.launchPersistentContext(PROFILE_PATH, {
     executablePath: edgeExecutable(),
+    chromiumSandbox: process.platform === "linux",
     headless: false,
     viewport: null,
     locale: "zh-CN",
@@ -411,7 +414,7 @@ async function recoverAuthentication(page, config, { saveState = saveAuthenticat
       throw new RetryableBookingError(`登录恢复尚未完成（连续失败 ${failures} 次），将刷新后继续尝试：${error.message}`);
     }
     throw new AuthenticationExpiredError(
-      `无法自动恢复登录：需要人工验证或已连续失败 ${failures} 次。请运行 npm run login 完成登录。原因：${error.message}`
+      `无法自动恢复登录：需要人工验证或已连续失败 ${failures} 次。请使用「校内登录」完成登录。原因：${error.message}`
     );
   }
 }
@@ -472,13 +475,21 @@ async function loginMode() {
   const config = fs.existsSync(CONFIG_PATH) ? readConfig() : example;
   const context = await launchEdge({ restoreAuth: false });
   const page = await getPage(context);
-  await page.goto(config.bookingUrl, { waitUntil: "domcontentloaded" });
-  const campusLogin = page.getByRole("button", { name: "校内人员登录", exact: true });
-  if ((await campusLogin.count()) > 0 && await campusLogin.first().isVisible()) {
-    await clickCampusLogin(page);
-  }
-  log("已打开脚本专用 Edge。请只在这个窗口中完成交我办登录；脚本会自动检测，不需要回终端按键。 ");
   try {
+    // Only retry the initial public page. Never reload an authentication form mid-login.
+    try {
+      await page.goto(config.bookingUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
+    } catch (error) {
+      if (!isRetryableBeforeSubmission(error) || page.url() !== "about:blank") throw error;
+      log("场馆页尚未打开，重试一次。");
+      await page.goto(config.bookingUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });
+    }
+    const campusLogin = page.getByRole("button", { name: "校内人员登录", exact: true }).filter({visible:true});
+    // The SPA may render its login entry after DOMContentLoaded.
+    await campusLogin.first().or(page.getByText("我的订单", { exact: true }).first()).first()
+      .waitFor({ state: "visible", timeout: 8_000 }).catch(() => {});
+    if (await campusLogin.count()) await clickCampusLogin(page);
+    log("已打开脚本专用 Edge。请只在这个窗口中完成交我办登录；脚本会自动检测，不需要回终端按键。 ");
     await page.waitForFunction(
       () => document.body.innerText.includes("我的订单") && !document.body.innerText.includes("校内人员登录"),
       null,
@@ -492,12 +503,15 @@ async function loginMode() {
     await assertAuthenticated(page);
     log("已验证登录成功，并确认预约网格可以读取。 ");
     await saveAuthentication(context, page);
-    await context.close();
     log("登录状态已显式保存到脚本专用认证文件。 ");
   } catch (error) {
-    await capture(page, "login-error");
+    if (page.isClosed()) fail("已关闭专用 Edge，登录已取消。");
+    if (/page\.goto:|net::ERR_/.test(error.message)) {
+      fail(`场馆页面加载失败，请检查网络后重新点击「校内登录」。\n${error.message}`);
+    }
+    fail(`未能验证登录状态：${error.message}`);
+  } finally {
     await context.close().catch(() => {});
-    fail(`未能在 10 分钟内验证登录状态：${error.message}`);
   }
 }
 
@@ -539,7 +553,7 @@ async function ensureLoggedIn(page) {
   }
   await assertAuthenticated(page);
   if (/校内人员登录|统一身份认证|登录已过期|登录失效|请重新登录/.test(await pageText(page))) {
-    throw new AuthenticationExpiredError("登录已失效，请先运行 npm run login。已停止本次预约。 ");
+    throw new AuthenticationExpiredError("登录已失效，请先使用「校内登录」。已停止本次预约。 ");
   }
 }
 
@@ -1035,8 +1049,12 @@ async function capture(page, label) {
 async function holdOpen(context, minutes) {
   const ms = Math.max(1, Number(minutes) || 60) * 60_000;
   log(`Edge 将保持打开 ${Math.round(ms / 60_000)} 分钟；检查完成后也可直接关闭窗口或按 Ctrl+C。`);
-  await new Promise((resolve) => setTimeout(resolve, ms));
-  await context.close();
+  if (context.pages().length === 0) return;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    context.once("close", () => { clearTimeout(timer); resolve(); });
+  });
+  await context.close().catch(() => {});
 }
 
 async function bookingMode({ scheduled = false, configOverrides = {} } = {}) {

@@ -23,3 +23,11 @@
 !/desktop/*.xaml
 !/desktop/*.ps1
 !/desktop/Quickstart.txt
+
+!/ubuntu/
+/ubuntu/*
+!/ubuntu/*.py
+!/ubuntu/*.svg
+!/ubuntu/*.sh
+!/ubuntu/README.md
+!/start.sh

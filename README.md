@@ -1,5 +1,10 @@
 # 上海交通大学场馆预约助手
 
+## Ubuntu 桌面版
+
+适用于 Ubuntu 22.04 x86_64 和 Microsoft Edge。下载 Ubuntu 便携包后解压运行 `./start.sh`，或在本仓库根目录执行 `bash ubuntu/package.sh` 自行构建。默认演练，使用 GTK 3 和 systemd 用户定时器。详见 [Ubuntu 使用与构建说明](ubuntu/README.md)。
+
+
 **[直接下载 Windows 免安装版（x64，约 36 MB）](https://github.com/Mrn1ckname/sjtu-edge-gym-booker/releases/latest/download/VenueAssistant-win-x64.zip)**　·　[查看版本说明](https://github.com/Mrn1ckname/sjtu-edge-gym-booker/releases/latest)
 
 按星期选择场馆、项目、时段和场地偏好，使用 Edge 定时预约七天后的场地。支持演练和真实下单，到支付页停止，由本人付款。请遵守学校预约规则，遇到验证码请自行完成。非学校官方软件，不保证预约成功。
